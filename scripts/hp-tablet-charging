@@ -1,14 +1,15 @@
 #!/usr/bin/bash
-set -eu
+set -euo pipefail
 
 POWER_SUPPLY="/sys/class/power_supply/axp288_charger"
-LIMIT_FILE="${POWER_SUPPLY}/input_current_limit"
-ONLINE_FILE="${POWER_SUPPLY}/online"
+LIMIT_FILE="$POWER_SUPPLY/input_current_limit"
+ONLINE_FILE="$POWER_SUPPLY/online"
+CAPACITY_FILE="/sys/class/power_supply/axp288_fuel_gauge/capacity"
 CONFIG_FILE="/etc/default/hp-tablet-charging"
+STATE_DIR="/var/lib/hp-tablet-charging"
+STATE_FILE="$STATE_DIR/mode"
 
-log() {
-    printf '%s\n' "hp-tablet-charging: $*"
-}
+log() { printf '%s\n' "hp-tablet-charging: $*"; }
 
 if [[ ! -r "$CONFIG_FILE" ]]; then
     log "Configuration file not found: $CONFIG_FILE"
@@ -19,45 +20,91 @@ fi
 # shellcheck disable=SC1090
 . "$CONFIG_FILE"
 
-if [[ ! "${INPUT_CURRENT_LIMIT_UA:-}" =~ ^[0-9]+$ ]]; then
+if [[ ! -v INPUT_CURRENT_LIMIT_UA || ! "$INPUT_CURRENT_LIMIT_UA" =~ ^[0-9]+$ ]] ||
+   (( INPUT_CURRENT_LIMIT_UA <= 0 )); then
     log "INPUT_CURRENT_LIMIT_UA must be a positive integer in microamps"
     exit 1
 fi
-
-if (( INPUT_CURRENT_LIMIT_UA <= 0 )); then
-    log "INPUT_CURRENT_LIMIT_UA must be greater than zero"
+if [[ ! -v PAUSE_INPUT_CURRENT_LIMIT_UA || ! "$PAUSE_INPUT_CURRENT_LIMIT_UA" =~ ^[0-9]+$ ]]; then
+    log "PAUSE_INPUT_CURRENT_LIMIT_UA must be a non-negative integer in microamps"
+    exit 1
+fi
+if [[ ! -v START_CHARGING_AT_PERCENT || ! "$START_CHARGING_AT_PERCENT" =~ ^[0-9]+$ ]] ||
+   [[ ! -v STOP_CHARGING_AT_PERCENT || ! "$STOP_CHARGING_AT_PERCENT" =~ ^[0-9]+$ ]] ||
+   (( START_CHARGING_AT_PERCENT > 100 || STOP_CHARGING_AT_PERCENT > 100 ||
+      START_CHARGING_AT_PERCENT >= STOP_CHARGING_AT_PERCENT )); then
+    log "Set valid thresholds: 0 <= START_CHARGING_AT_PERCENT < STOP_CHARGING_AT_PERCENT <= 100"
     exit 1
 fi
 
-# The power-supply device can appear shortly after userspace starts.
 for ((attempt = 0; attempt < 30; attempt++)); do
-    if [[ -e "$LIMIT_FILE" && -r "$ONLINE_FILE" ]]; then
+    if [[ -r "$CAPACITY_FILE" && -e "$LIMIT_FILE" && -r "$ONLINE_FILE" ]]; then
         break
     fi
     /usr/bin/sleep 1
 done
-
-if [[ ! -e "$LIMIT_FILE" || ! -r "$ONLINE_FILE" ]]; then
-    log "AXP288 charger sysfs interface is not available"
+if [[ ! -r "$CAPACITY_FILE" || ! -e "$LIMIT_FILE" || ! -r "$ONLINE_FILE" ]]; then
+    log "AXP288 power-supply sysfs interface is not available"
     exit 1
 fi
 
-if [[ "$(/usr/bin/cat "$ONLINE_FILE")" != "1" ]]; then
-    log "No external power detected; leaving input-current limit unchanged"
-    exit 0
-fi
-
-if [[ ! -w "$LIMIT_FILE" ]]; then
-    log "Input-current limit is not writable: $LIMIT_FILE"
+capacity="$(/usr/bin/cat "$CAPACITY_FILE")"
+if [[ ! "$capacity" =~ ^[0-9]+$ ]] || (( capacity > 100 )); then
+    log "Invalid battery capacity reported: $capacity"
     exit 1
 fi
 
-printf '%s\n' "$INPUT_CURRENT_LIMIT_UA" > "$LIMIT_FILE"
-
-actual_limit="$(/usr/bin/cat "$LIMIT_FILE")"
-if [[ "$actual_limit" != "$INPUT_CURRENT_LIMIT_UA" ]]; then
-    log "Requested ${INPUT_CURRENT_LIMIT_UA} µA, driver reports ${actual_limit} µA"
-    exit 1
+# Cross the upper threshold to pause and the lower threshold to resume.
+# Between thresholds, retain the last successful mode.
+mode=""
+if [[ -r "$STATE_FILE" ]]; then
+    mode="$(/usr/bin/cat "$STATE_FILE")"
+fi
+if [[ "$mode" != "charge" && "$mode" != "pause" ]]; then
+    mode=""
+fi
+if (( capacity >= STOP_CHARGING_AT_PERCENT )); then
+    mode="pause"
+elif (( capacity <= START_CHARGING_AT_PERCENT )); then
+    mode="charge"
+elif [[ -z "$mode" ]]; then
+    # First run in the middle band: allow charging up to the upper threshold.
+    mode="charge"
 fi
 
-log "Input-current limit set to ${actual_limit} µA"
+if [[ "$mode" == "pause" ]]; then
+    target_limit="$PAUSE_INPUT_CURRENT_LIMIT_UA"
+else
+    target_limit="$INPUT_CURRENT_LIMIT_UA"
+fi
+
+online="$(/usr/bin/cat "$ONLINE_FILE")"
+expected_limit="not applied"
+if [[ "$online" == "1" ]]; then
+    if [[ ! -w "$LIMIT_FILE" ]]; then
+        log "Input-current limit is not writable: $LIMIT_FILE"
+        exit 1
+    fi
+    current_limit="$(/usr/bin/cat "$LIMIT_FILE")"
+    if [[ "$current_limit" != "$target_limit" ]]; then
+        printf '%s\n' "$target_limit" > "$LIMIT_FILE"
+    fi
+    actual_limit="$(/usr/bin/cat "$LIMIT_FILE")"
+    expected_limit="$target_limit"
+    # AXP288 maps requested input limits below 500 mA to its 100 mA step.
+    if (( target_limit < 500000 )); then
+        expected_limit=100000
+    fi
+    if [[ "$actual_limit" != "$expected_limit" ]]; then
+        log "Requested $target_limit µA; driver reports $actual_limit µA (expected $expected_limit µA)"
+        exit 1
+    fi
+else
+    log "No external power detected; will apply $target_limit µA when power is connected"
+fi
+
+/usr/bin/install -d -m 0755 "$STATE_DIR"
+tmp_state="$(/usr/bin/mktemp "$STATE_DIR/.mode.XXXXXX")"
+printf '%s\n' "$mode" > "$tmp_state"
+/usr/bin/mv -f -- "$tmp_state" "$STATE_FILE"
+log "Battery $capacity%; mode=$mode; requested limit=$target_limit µA; driver limit=$expected_limit µA"

@@ -1,0 +1,11 @@
+[Unit]
+Description=Check HP Pro Tablet 408 battery charge thresholds
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=1min
+AccuracySec=10s
+Unit=hp-tablet-charging.service
+
+[Install]
+WantedBy=timers.target

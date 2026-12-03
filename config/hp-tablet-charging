@@ -1,4 +1,11 @@
-# Input current limit in microamps (µA).
-# Conservative repository default: 1.5 A.
-# 2,000,000 µA = 2 A; use only after validating the full power path.
+# Input current limit while charging, in microamps (µA).
+# 2,000,000 µA = 2 A. Use only after validating the complete power path.
 INPUT_CURRENT_LIMIT_UA=1500000
+
+# Pause request. The AXP288 maps requests below 500,000 µA to its 100 mA
+# hardware step. Set to 0 to request that minimum.
+PAUSE_INPUT_CURRENT_LIMIT_UA=0
+
+# Hysteresis: pause at/above the upper value; resume at/below the lower.
+START_CHARGING_AT_PERCENT=40
+STOP_CHARGING_AT_PERCENT=80
