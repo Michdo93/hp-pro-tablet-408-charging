@@ -10,7 +10,10 @@ CONFIG_FILE="/etc/default/hp-tablet-charging"
 LIMIT_FILE="/sys/class/power_supply/axp288_charger/input_current_limit"
 ONLINE_FILE="/sys/class/power_supply/axp288_charger/online"
 
-# Restore the normal configured limit before removing the policy.
+# Stop periodic changes before restoring the normal configured limit.
+systemctl disable --now hp-tablet-charging.timer 2>/dev/null || true
+systemctl stop hp-tablet-charging.service 2>/dev/null || true
+
 if [[ -r "$CONFIG_FILE" && -w "$LIMIT_FILE" && -r "$ONLINE_FILE" ]] &&
    [[ "$(/usr/bin/cat "$ONLINE_FILE")" == "1" ]]; then
     # shellcheck disable=SC1090
@@ -21,8 +24,6 @@ if [[ -r "$CONFIG_FILE" && -w "$LIMIT_FILE" && -r "$ONLINE_FILE" ]] &&
     fi
 fi
 
-systemctl disable --now hp-tablet-charging.timer 2>/dev/null || true
-systemctl stop hp-tablet-charging.service 2>/dev/null || true
 rm -f /etc/systemd/system/hp-tablet-charging.timer
 rm -f /etc/systemd/system/hp-tablet-charging.service
 rm -f /usr/local/sbin/hp-tablet-charging

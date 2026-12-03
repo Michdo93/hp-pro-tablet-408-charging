@@ -85,16 +85,19 @@ if [[ "$online" == "1" ]]; then
         log "Input-current limit is not writable: $LIMIT_FILE"
         exit 1
     fi
-    current_limit="$(/usr/bin/cat "$LIMIT_FILE")"
-    if [[ "$current_limit" != "$target_limit" ]]; then
-        printf '%s\n' "$target_limit" > "$LIMIT_FILE"
-    fi
-    actual_limit="$(/usr/bin/cat "$LIMIT_FILE")"
-    expected_limit="$target_limit"
+
     # AXP288 maps requested input limits below 500 mA to its 100 mA step.
+    expected_limit="$target_limit"
     if (( target_limit < 500000 )); then
         expected_limit=100000
     fi
+
+    current_limit="$(/usr/bin/cat "$LIMIT_FILE")"
+    if [[ "$current_limit" != "$expected_limit" ]]; then
+        printf '%s\n' "$target_limit" > "$LIMIT_FILE"
+    fi
+
+    actual_limit="$(/usr/bin/cat "$LIMIT_FILE")"
     if [[ "$actual_limit" != "$expected_limit" ]]; then
         log "Requested $target_limit µA; driver reports $actual_limit µA (expected $expected_limit µA)"
         exit 1
