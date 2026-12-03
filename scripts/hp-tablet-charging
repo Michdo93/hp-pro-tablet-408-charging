@@ -20,17 +20,28 @@ fi
 # shellcheck disable=SC1090
 . "$CONFIG_FILE"
 
+# Defaults also support configuration files created by an earlier release.
+if [[ ! -v PAUSE_INPUT_CURRENT_LIMIT_UA ]]; then
+    PAUSE_INPUT_CURRENT_LIMIT_UA=0
+fi
+if [[ ! -v START_CHARGING_AT_PERCENT ]]; then
+    START_CHARGING_AT_PERCENT=40
+fi
+if [[ ! -v STOP_CHARGING_AT_PERCENT ]]; then
+    STOP_CHARGING_AT_PERCENT=80
+fi
+
 if [[ ! -v INPUT_CURRENT_LIMIT_UA || ! "$INPUT_CURRENT_LIMIT_UA" =~ ^[0-9]+$ ]] ||
    (( INPUT_CURRENT_LIMIT_UA <= 0 )); then
     log "INPUT_CURRENT_LIMIT_UA must be a positive integer in microamps"
     exit 1
 fi
-if [[ ! -v PAUSE_INPUT_CURRENT_LIMIT_UA || ! "$PAUSE_INPUT_CURRENT_LIMIT_UA" =~ ^[0-9]+$ ]]; then
+if [[ ! "$PAUSE_INPUT_CURRENT_LIMIT_UA" =~ ^[0-9]+$ ]]; then
     log "PAUSE_INPUT_CURRENT_LIMIT_UA must be a non-negative integer in microamps"
     exit 1
 fi
-if [[ ! -v START_CHARGING_AT_PERCENT || ! "$START_CHARGING_AT_PERCENT" =~ ^[0-9]+$ ]] ||
-   [[ ! -v STOP_CHARGING_AT_PERCENT || ! "$STOP_CHARGING_AT_PERCENT" =~ ^[0-9]+$ ]] ||
+if [[ ! "$START_CHARGING_AT_PERCENT" =~ ^[0-9]+$ ]] ||
+   [[ ! "$STOP_CHARGING_AT_PERCENT" =~ ^[0-9]+$ ]] ||
    (( START_CHARGING_AT_PERCENT > 100 || STOP_CHARGING_AT_PERCENT > 100 ||
       START_CHARGING_AT_PERCENT >= STOP_CHARGING_AT_PERCENT )); then
     log "Set valid thresholds: 0 <= START_CHARGING_AT_PERCENT < STOP_CHARGING_AT_PERCENT <= 100"
